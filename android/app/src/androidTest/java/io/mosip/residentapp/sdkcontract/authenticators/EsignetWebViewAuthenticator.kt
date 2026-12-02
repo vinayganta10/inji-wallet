@@ -22,15 +22,11 @@ sealed class EsignetAuthMethod {
   ) : EsignetAuthMethod()
 
   data class Kbi(
-    val individualId: String,
+    val policyNumber: String,
     val fields: Map<String, String>,
     override val defaultAcrValues: String = "mosip:idp:acr:knowledge",
   ) : EsignetAuthMethod()
 
-  data class NationalIdOtp(
-    val individualId: String,
-    override val defaultAcrValues: String = "mosip:idp:nationalid:generated-code",
-  ) : EsignetAuthMethod()
 }
 
 
@@ -139,26 +135,39 @@ class EsignetWebViewAuthenticator(
         when (authMethod) {
             is EsignetAuthMethod.Kbi -> injectKbiFill(view, authMethod, trustedOrigin)
             is EsignetAuthMethod.Otp -> injectOtpFill(view, authMethod, trustedOrigin)
-            is EsignetAuthMethod.NationalIdOtp -> {} //TODO
         }
     }
 
     // Inject js for kbi flow
-    private fun injectKbiFill(view: WebView, kbi: EsignetAuthMethod.Kbi, trustedOrigin: String) {
-        val fullName = kbi.fields["fullName"] ?: error("KBI fields missing 'fullName'")
-        val dob      = kbi.fields["dob"]      ?: error("KBI fields missing 'dob'")
-        Log.i(TAG, "KBI fill: policy=${kbi.individualId}  name=$fullName  dob=$dob")
+    private fun injectKbiFill(view: WebView, credentialData: EsignetAuthMethod.Kbi, trustedOrigin: String) {
+        val fullName = credentialData.fields["fullName"] ?: error("KBI fields missing 'fullName'")
+        val dob      = credentialData.fields["dob"]      ?: error("KBI fields missing 'dob'")
+        Log.i(TAG, "KBI fill: policy=${credentialData.policyNumber}  name=$fullName  dob=$dob")
 
         val js = loadAssetText(KBI_JS_ASSET_PATH)
             .replace("__EXPECTED_ORIGIN__", escapeJsString(trustedOrigin))
-            .replace("__POLICY_NUMBER__", escapeJsString(kbi.individualId))
+            .replace("__POLICY_NUMBER__", escapeJsString(credentialData.policyNumber))
             .replace("__FULL_NAME__", escapeJsString(fullName))
             .replace("__DOB__", escapeJsString(dob))
 
         view.evaluateJavascript(js, null)
     }
 
-    private fun canonicalHttpsOrigin(url: String?): String? {
+    //inject js for otp flow
+    private fun injectOtpFill(view: WebView, credentialData: EsignetAuthMethod.Otp, trustedOrigin: String) {
+      val uin = credentialData.individualId
+      val otp = credentialData.otp
+      Log.i(TAG, "Using Uin: $uin")
+
+      val js = loadAssetText(OTP_JS_ASSET_PATH)
+        .replace("__EXPECTED_ORIGIN__", escapeJsString(trustedOrigin))
+        .replace("__INDIVIDUAL_ID__",escapeJsString(uin))
+        .replace("__OTP__",escapeJsString(otp))
+
+      view.evaluateJavascript(js, null)
+    }
+
+  private fun canonicalHttpsOrigin(url: String?): String? {
         if (url == null) return null
         val uri = Uri.parse(url)
         val host = uri.host?.lowercase() ?: return null
@@ -178,16 +187,11 @@ class EsignetWebViewAuthenticator(
             .replace("\n", "\\n")
             .replace("\r", "\\r")
 
-    //inject js for otp flow
-    private fun injectOtpFill(view: WebView, otp: EsignetAuthMethod.Otp, trustedOrigin: String) {
-        Log.i(TAG, "OTP form JS injection not yet implemented")
-    }
-
-
     private companion object {
         const val TAG                 = "EsignetWebViewAuth"
         const val REDIRECT_URI        = "io.mosip.residentapp.inji://oauthredirect"
         const val REDIRECT_TIMEOUT_SECS = 90L
         const val KBI_JS_ASSET_PATH = "sdkcontract/kbi-fill.js"
+        const val OTP_JS_ASSET_PATH = "sdkcontract/mock-otp-fill.js"
     }
 }

@@ -1,10 +1,16 @@
-package io.mosip.residentapp.sdkcontract
+package io.mosip.residentapp.sdkcontract.tests
 
 import android.util.Log
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import io.mosip.residentapp.sdkcontract.EsignetAuthMethod
+import io.mosip.residentapp.sdkcontract.EsignetWebViewAuthenticator
+import io.mosip.residentapp.sdkcontract.IssuerRuntimeConfig
+import io.mosip.residentapp.sdkcontract.MimotoIssuerConfigResolver
+import io.mosip.residentapp.sdkcontract.SdkContractTestSupport
 import io.mosip.residentapp.sdkcontract.SdkContractTestSupport.TRACEABILITY_ID
 import io.mosip.residentapp.sdkcontract.SdkContractTestSupport.logBanner
+import io.mosip.residentapp.sdkcontract.SdkDownloadCallbacks
 import io.mosip.vciclient.VCIClient
 import io.mosip.vciclient.authorizationCodeFlow.AuthorizationMethod
 import io.mosip.vciclient.authorizationCodeFlow.clientMetadata.ClientMetadata
@@ -44,7 +50,7 @@ class SunbirdCredentialDownloadInstrumentedTest {
     val authenticator = EsignetWebViewAuthenticator(
       instrumentation = InstrumentationRegistry.getInstrumentation(),
       authMethod = EsignetAuthMethod.Kbi(
-        individualId = POLICY_NUMBER,
+        policyNumber = POLICY_NUMBER,
         fields = mapOf(
           "fullName" to POLICY_NAME,
           "dob" to DOB,
@@ -72,7 +78,7 @@ class SunbirdCredentialDownloadInstrumentedTest {
       )
     }
 
-    logBanner(TAG, "DOWNLOADED CREDENTIAL")
+    logBanner(TAG, "CREDENTIAL DOWNLOADED ")
 
     //validations
     val credentials = credentialResponse.credentials
@@ -106,7 +112,7 @@ class SunbirdCredentialDownloadInstrumentedTest {
     SdkContractTestSupport.lastDownloadedCredential =
         SdkContractTestSupport.DownloadedCredential(credentialJson, credentialId)
     SdkContractTestSupport.lastHolderPrivateKey = callbacks.lastUsedHolderEcPrivateKey
-    Log.i(TAG, "stored credential id = $credentialId")
+    SdkContractTestSupport.lastCredentialConfigurationId = CREDENTIAL_CONFIGURATION_ID
     Log.i(TAG, "PASS - downloaded a real verifiable credential bound to the test holder key")
   }
 

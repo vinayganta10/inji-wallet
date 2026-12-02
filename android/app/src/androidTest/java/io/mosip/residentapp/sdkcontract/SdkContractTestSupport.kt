@@ -2,13 +2,18 @@ package io.mosip.residentapp.sdkcontract
 
 import android.util.Log
 import com.google.gson.GsonBuilder
+import io.mosip.openID4VP.constants.FormatType
 
 object SdkContractTestSupport {
     const val TEST_CREDENTIAL_ISSUER = "https://injicertify-mock.released.mosip.net"
 
     const val TRACEABILITY_ID = "inji-sdk-poc-test"
 
-    data class DownloadedCredential(val credentialJson: String, val credentialId: String)
+    data class DownloadedCredential(
+        val credentialJson: String,
+        val credentialId: String = "",
+        val format: FormatType = FormatType.LDP_VC,
+    )
 
     @Volatile
     var lastDownloadedCredential: DownloadedCredential? = null
@@ -19,6 +24,9 @@ object SdkContractTestSupport {
    //for es256
     @Volatile
     var lastHolderPrivateKey: java.security.PrivateKey? = null
+
+    @Volatile
+    var lastCredentialConfigurationId: String? = null
 
     private const val MAX_LOG_CHUNK = 3500
 

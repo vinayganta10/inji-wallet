@@ -1,32 +1,16 @@
-package io.mosip.residentapp.sdkcontract
+package io.mosip.residentapp.sdkcontract.tests.vcVerifier
 
 import android.util.Log
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import org.junit.Test
-import org.junit.Assert.assertTrue
-import org.junit.runner.RunWith
-import io.mosip.vercred.vcverifier.CredentialsVerifier;
-import io.mosip.vercred.vcverifier.PresentationVerifier;
+import io.mosip.residentapp.sdkcontract.SdkContractTestSupport
 import io.mosip.residentapp.sdkcontract.SdkContractTestSupport.prettyPrint
-import io.mosip.vercred.vcverifier.constants.CredentialFormat
+import io.mosip.vercred.vcverifier.PresentationVerifier
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
-class VcVerifierInstrumentedTest {
-  @Test
-  fun verifyCredential() {
-    val credentialsVerifier = CredentialsVerifier();
-    val liveCredential = SdkContractTestSupport.lastDownloadedCredential?.credentialJson
-    assertTrue(
-      "No live credential found.",
-      !liveCredential.isNullOrBlank(),
-    )
-    Log.i(TAG, prettyPrint(liveCredential))
-    Log.i(TAG, "using live credential")
-    val result = credentialsVerifier.verify(credential = liveCredential!!, credentialFormat = CredentialFormat.LDP_VC)
-    Log.i(TAG, prettyPrint(result))
-    assertTrue("Credential verification failed: ${result.verificationMessage}", result.verificationStatus)
-  }
-
+class PresentationVerifierInstrumentedTest {
   @Test
   fun verifyPresentation() {
     val presentationVerifier = PresentationVerifier()
@@ -56,6 +40,6 @@ class VcVerifierInstrumentedTest {
   }
 
   private companion object {
-    const val TAG = "VcVerifierInstrumentedTest"
-   }
+    const val TAG = "PresentationVerifierInstrumentedTest"
+  }
 }

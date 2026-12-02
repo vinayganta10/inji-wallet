@@ -1,4 +1,4 @@
-package io.mosip.residentapp.sdkcontract
+package io.mosip.residentapp.sdkcontract.tests
 
 import android.util.Log
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -8,14 +8,18 @@ import io.mosip.residentapp.sdkcontract.SdkContractTestSupport.logBanner
 import io.mosip.residentapp.sdkcontract.SdkContractTestSupport.logMultiline
 import io.mosip.residentapp.sdkcontract.SdkContractTestSupport.prettyPrint
 import io.mosip.openID4VP.OpenID4VP
-import io.mosip.openID4VP.authorizationRequest.AuthorizationPresentationExchangeRequest
+import io.mosip.openID4VP.authorizationRequest.AuthorizationDcqlRequest
 import io.mosip.openID4VP.authorizationRequest.AuthorizationRequest
+import io.mosip.openID4VP.authorizationRequest.Verifier
+import io.mosip.openID4VP.authorizationRequest.WalletConfig
 import io.mosip.openID4VP.authorizationResponse.vpTokenSigningResult.VPTokenSigningResult
 import io.mosip.openID4VP.constants.FormatType
 import io.mosip.openID4VP.wallet.Credential
+import io.mosip.residentapp.sdkcontract.SdkContractTestSupport
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
+import org.json.JSONObject
 import org.junit.Assume.assumeTrue
 import org.junit.Test
 import okhttp3.MediaType.Companion.toMediaType
@@ -24,9 +28,16 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.junit.runner.RunWith
 import java.net.URLEncoder
+import java.security.SecureRandom
 import java.security.Signature
 import java.util.UUID
 import java.util.concurrent.TimeUnit
+
+private enum class ClientIdentification(val clientId: String) {
+    PRE_REGISTERED("injiverify.qainji.mosip.net/"),
+    DID("decentralized_identifier:did:web:injiverify.qainji.mosip.net:v1:verify"),
+    X509(""),
+}
 
 /**
  *  SDK calls
@@ -45,28 +56,48 @@ class CredentialPresentationInstrumentedTest {
 
     @Test
     fun presentCredentialToVerifier() {
-        val openid4vp = OpenID4VP(TRACEABILITY_ID)
+        //wallet config for preregistered client
+        val walletConfig = WalletConfig(
+            trustedVerifiers = listOf(
+                Verifier(
+                    clientId = ClientIdentification.PRE_REGISTERED.clientId,
+                    responseUris = listOf(DCQL_RESPONSE_URI),
+                    allowUnsignedRequest = true,
+                ),
+            ),
+        )
+        val openid4vp = OpenID4VP(TRACEABILITY_ID, walletConfig)
 
-        logBanner(TAG, "STEP 1 – AUTHENTICATE VERIFIER")
-        val urlEncodedAuthorizationRequest = fetchUrlEncodedAuthorizationRequestForPEX()
-        Log.i(TAG, "authorization request URL = $urlEncodedAuthorizationRequest")
-        val authRequest : AuthorizationRequest = openid4vp.authenticateVerifier(urlEncodedAuthorizationRequest)
+        val credentialConfigurationId = SdkContractTestSupport.lastCredentialConfigurationId
+            ?: error("lastCredentialConfigurationId is null")
+        val identification = CLIENT_IDENTIFICATION[credentialConfigurationId]
+            ?: error("No client identification mapped for credential configuration id '$credentialConfigurationId'")
+
+        logBanner(TAG, "STEP 1 – AUTHENTICATE VERIFIER ($identification)")
+        val authorizationRequest = fetchAuthorizationRequestForDCQLQuery(identification)
+        Log.i(TAG, "authorization request = $authorizationRequest")
+        @Suppress("UNCHECKED_CAST")
+        val authRequest : AuthorizationRequest = when (authorizationRequest) {
+            is String -> openid4vp.authenticateVerifier(authorizationRequest)
+            is Map<*, *> -> openid4vp.authenticateVerifier(authorizationRequest as Map<String, Any>)
+            else -> error("Unsupported authorization request type: ${authorizationRequest::class.java.name}")
+        }
         logMultiline(TAG, prettyPrint(authRequest))
 
         //validations
-        assertEquals("clientId", CLIENT_ID, authRequest.clientId)
+        assertEquals("clientId", identification.clientId, authRequest.clientId)
         assertEquals("responseMode", "direct_post", authRequest.responseMode)
         assertEquals("responseType", "vp_token", authRequest.responseType)
         assertNotNull("responseUri", authRequest.responseUri)
         assertTrue("responseUri is https", authRequest.responseUri!!.startsWith("https://"))
         assertTrue("nonce is not blank", authRequest.nonce.isNotBlank())
-        assertTrue("state is not blank", authRequest.state!!.isNotBlank())
-        val peRequest = authRequest as AuthorizationPresentationExchangeRequest
-        assertEquals("purpose", PRESENTATION_PURPOSE, peRequest.presentationDefinition.purpose)
+        val dcqlRequest = authRequest as AuthorizationDcqlRequest
+        val dcqlCredentialId = DCQL_CREDENTIAL_IDS[SdkContractTestSupport.lastCredentialConfigurationId]
+            ?: error("No DCQL credential id mapped for '${SdkContractTestSupport.lastCredentialConfigurationId}'")
         assertEquals(
-            "inputDescriptor id",
-            INPUT_DESCRIPTOR_ID,
-            peRequest.presentationDefinition.inputDescriptors.first().id,
+            "dcql credential id",
+            dcqlCredentialId,
+            dcqlRequest.dcqlQuery.credentials.first().id,
         )
 
         logBanner(TAG, "STEP 2 – CONSTRUCT UNSIGNED VP TOKEN")
@@ -79,9 +110,13 @@ class CredentialPresentationInstrumentedTest {
         val resolvedId  = live.credentialId
         Log.i(TAG, "using live downloaded credential id = ${live.credentialId}")
         @Suppress("UNCHECKED_CAST")
-        val credentialData = Gson().fromJson(resolvedJson, Map::class.java) as Map<String, Any>
-        val credential = Credential(FormatType.LDP_VC, credentialData, resolvedId)
-        val selectedVCs = mapOf(INPUT_DESCRIPTOR_ID to listOf(credential))
+        val credential = if (live.format == FormatType.LDP_VC) {
+          @Suppress("UNCHECKED_CAST")
+          Credential(live.format, Gson().fromJson(resolvedJson, Map::class.java) as Map<String, Any>, resolvedId)
+        } else {
+          Credential(live.format, resolvedJson, resolvedId)
+        }
+        val selectedVCs = mapOf(dcqlCredentialId to listOf(credential))
         val unsignedTokens = openid4vp.constructUnsignedVPToken(selectedVCs)
         logMultiline(TAG, prettyPrint(unsignedTokens))
 
@@ -105,7 +140,14 @@ class CredentialPresentationInstrumentedTest {
           ?: error("constructVPResponse did not return a 'vp_token' entry: $authorizationResponse")
         val vpTokenJson = if (vpToken is String) vpToken else Gson().toJson(vpToken)
         logMultiline(TAG, vpTokenJson)
-        SdkContractTestSupport.lastBuiltPresentation = vpTokenJson
+        val presentations = JSONObject(vpTokenJson).getJSONArray(dcqlCredentialId)
+        val presentationForVerifier = if (live.format == FormatType.LDP_VC) {
+          presentations.getJSONObject(0).toString()
+        } else {
+          presentations.getString(0)
+        }
+        logMultiline(TAG, presentationForVerifier)
+        SdkContractTestSupport.lastBuiltPresentation = presentationForVerifier
         Log.i(TAG, "stored built presentation for vc-verifier test")
 
         //submitting presentation
@@ -116,72 +158,77 @@ class CredentialPresentationInstrumentedTest {
         assertEquals("verifier statusCode", 200, verifierResponse.statusCode)
     }
 
-    //Post to the verify-session-request end point to get a uri
-    //Presentation exchange
-    private fun fetchUrlEncodedAuthorizationRequestForPEX(): String {
+    //dcql request
+    private fun fetchAuthorizationRequestForDCQLQuery(identification: ClientIdentification): Any {
+        if (identification == ClientIdentification.X509) TODO("x509 client identification")
+        val credentialConfigurationId = SdkContractTestSupport.lastCredentialConfigurationId
+            ?: error("lastCredentialConfigurationId is null")
+        val dcqlCredentialId = DCQL_CREDENTIAL_IDS[credentialConfigurationId]
+            ?: error("No DCQL credential id mapped for credential configuration id '$credentialConfigurationId'")
+        val dcqlCredentialType = DCQL_CREDENTIAL_TYPES[credentialConfigurationId]
+            ?: error("No DCQL credential type mapped for credential configuration id '$credentialConfigurationId'")
+        val formatType = FORMAT_TYPE[credentialConfigurationId]
+            ?: error("No Format type mapped for credential configuration id '$credentialConfigurationId'")
         val nonce = android.util.Base64.encodeToString(
-            System.currentTimeMillis().toString().toByteArray(),
-            android.util.Base64.NO_WRAP,
+            ByteArray(32).also { SecureRandom().nextBytes(it) },
+            android.util.Base64.URL_SAFE or android.util.Base64.NO_WRAP or android.util.Base64.NO_PADDING,
         )
         val requestBody = mapOf(
-            "clientId" to CLIENT_ID,
+            "clientId" to identification.clientId,
             "nonce" to nonce,
-            "acceptVPWithoutHolderProof" to false,
-            "presentationDefinition" to mapOf(
-                "id" to UUID.randomUUID().toString(),
-                "purpose" to PRESENTATION_PURPOSE,
-                "input_descriptors" to listOf(
+            "dcqlQuery" to mapOf(
+                "credentials" to listOf(
                     mapOf(
-                        "id" to INPUT_DESCRIPTOR_ID,
-                        "format" to mapOf(
-                            "ldp_vc" to mapOf("proof_type" to listOf("Ed25519Signature2020")),
+                        "format" to formatType,
+                        "id" to dcqlCredentialId,
+                        "meta" to mapOf(
+                            if(credentialConfigurationId.equals("MockVerifiableCredential_SD_JWT")) "vct_values" to listOf(dcqlCredentialType)
+                            else "type_values" to listOf(listOf(dcqlCredentialType))
                         ),
-                        "constraints" to mapOf(
-                            "fields" to listOf(
-                                mapOf(
-                                    "path" to listOf("$.type"),
-                                    "filter" to mapOf(
-                                        "type" to "object",
-                                        "pattern" to VC_TYPE_PATTERN,
-                                    ),
-                                ),
-                            ),
-                        ),
+                        "multiple" to true,
                     ),
                 ),
             ),
+            "responseMode" to "direct_post",
         )
 
         val request = Request.Builder()
-            .url(VP_SESSION_REQUEST_URL)
+            .url(VP_REQUEST_V2_URL)
             .post(Gson().toJson(requestBody).toRequestBody("application/json".toMediaType()))
             .build()
 
         httpClient.newCall(request).execute().use { response ->
             val responseBody = response.body?.string().orEmpty()
             check(response.isSuccessful) {
-                "vp-session-request failed: HTTP ${response.code} $responseBody"
+                "vp-request failed: HTTP ${response.code} $responseBody"
             }
-            Log.i(TAG, "vp-session-request response = $responseBody")
+            Log.i(TAG, "vp-request response = $responseBody")
+
+            val json = Gson().fromJson(responseBody, Map::class.java)
+            Log.i(TAG, "Transaction Id: ${json["transactionId"]}")
+            Log.i(TAG, "Request Id: ${json["requestId"]}")
 
             @Suppress("UNCHECKED_CAST")
-            val json = Gson().fromJson(responseBody, Map::class.java)
-            val requestUri = json["requestUri"] as String
-            val transactionId = json["transactionId"] as String
-            Log.i(TAG, "Transaction Id: $transactionId")
-            val requestId = json["requestId"] as String
-            Log.i(TAG, "Request Id: $requestId")
+            val authorizationDetails = json["authorizationDetails"] as? Map<String, Any>
+            if (authorizationDetails != null && identification == ClientIdentification.PRE_REGISTERED) {
+                val requestId = requireNotNull(json["requestId"] as? String) {
+                    "vp-request response has no requestId: $responseBody"
+                }
+                return authorizationDetails.mapKeys { (key, _) -> camelToSnakeCase(key) } +
+                    ("state" to requestId)
+            }
 
+            val requestUri = requireNotNull(json["requestUri"] as? String) {
+                "vp-request response has neither authorizationDetails nor requestUri: $responseBody"
+            }
             return "openid4vp://authorize?" +
-                "client_id=${URLEncoder.encode(CLIENT_ID, "UTF-8")}" +
+                "client_id=${URLEncoder.encode(identification.clientId, "UTF-8")}" +
                 "&request_uri=${URLEncoder.encode(requestUri, "UTF-8")}"
         }
     }
 
-    //TODO
-    private fun fetchUrlEncodedAuthorizationRequestForDCQLQuery() :String {
-        return "";
-    }
+    private fun camelToSnakeCase(key: String): String =
+        key.replace(Regex("([a-z0-9])([A-Z])"), "$1_$2").lowercase()
 
     private fun signBytes(dataToSign: ByteArray, algorithm: String): ByteArray {
         Log.i(TAG, "signing – algorithm=$algorithm dataLen=${dataToSign.size}")
@@ -191,7 +238,6 @@ class CredentialPresentationInstrumentedTest {
         }
         Log.i(TAG, "signing with live holder EC key from credential download")
         return signEcdsaRawRS(dataToSign, livePrivateKey)
-
     }
 
     private fun signEcdsaRawRS(dataToSign: ByteArray, privateKey: java.security.PrivateKey): ByteArray {
@@ -246,14 +292,43 @@ class CredentialPresentationInstrumentedTest {
 
     private companion object {
         const val TAG = "CredentialPresentationTest"
+        //DCQL constants
+        const val VP_REQUEST_V2_URL = "https://injiverify.qainji.mosip.net/v1/verify/v2/vp-session-request"
+        const val DCQL_RESPONSE_URI = "https://injiverify.qainji.mosip.net/v1/verify/v2/vp-submission/direct-post"
 
-        const val VP_SESSION_REQUEST_URL = "https://injiverify.released.mosip.net/v1/verify/vp-session-request"
-        const val CLIENT_ID = "did:web:injiverify.released.mosip.net:v1:verify"
+        //credential configuration id -> how the verifier is identified. Switch an entry to DID to test that flow
+        val CLIENT_IDENTIFICATION = mapOf(
+            "InsuranceCredential" to ClientIdentification.PRE_REGISTERED,
+            "MOSIPVerifiableCredential" to ClientIdentification.DID,
+            "LifeInsuranceCredential" to ClientIdentification.DID,
+            "RegistrationReceiptCredential" to ClientIdentification.DID,
+            "MockVerifiableCredential_SD_JWT" to ClientIdentification.DID,
+        )
 
-        //PEX constants
-        const val PRESENTATION_PURPOSE = "Relying party is requesting your digital ID for the purpose of Self-Authentication"
-        const val VC_TYPE_PATTERN = "InsuranceCredential"
+        //credential configuration id -> DCQL credential id
+        val DCQL_CREDENTIAL_IDS = mapOf(
+            "InsuranceCredential" to "health_insurance_credential_id",
+            "MOSIPVerifiableCredential" to "mosip_verifiable_credential_id",
+            "LifeInsuranceCredential" to "life_insurance_credential_id",
+            "RegistrationReceiptCredential" to "land_statement_credential_id",
+            "MockVerifiableCredential_SD_JWT" to "mock_identity_sd_jwt_credential_id",
+        )
 
-        const val INPUT_DESCRIPTOR_ID = "id card credential"
+        val FORMAT_TYPE = mapOf(
+          "InsuranceCredential" to "ldp_vc",
+          "MOSIPVerifiableCredential" to "ldp_vc",
+          "LifeInsuranceCredential" to "ldp_vc",
+          "RegistrationReceiptCredential" to "ldp_vc",
+          "MockVerifiableCredential_SD_JWT" to "vc+sd-jwt",
+        )
+
+        //credential configuration id -> DCQL credential type
+        val DCQL_CREDENTIAL_TYPES = mapOf(
+            "InsuranceCredential" to "https://inji.github.io/inji-config/contexts/insurance-context.json#InsuranceCredential",
+            "MOSIPVerifiableCredential" to "https://inji.github.io/inji-config/contexts/mosip-identity-context.json#MOSIPVerifiableCredential",
+            "LifeInsuranceCredential" to "https://inji.github.io/inji-config/contexts/insurance-context.json#InsuranceCredential",
+            "RegistrationReceiptCredential" to "https://inji.github.io/inji-config/contexts/landregistry-registration-receipt-context.json#RegistrationReceiptCredential",
+            "MockVerifiableCredential_SD_JWT" to "MockVerifiableCredential_SD_JWT",
+        )
     }
 }
