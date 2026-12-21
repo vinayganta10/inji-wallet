@@ -195,6 +195,7 @@ export const storeMachine =
 
             ERROR: {
               actions: log('Generating encryption key failed'),
+              target: 'ready',
             },
           },
         },
@@ -542,33 +543,47 @@ export const storeMachine =
           });
         },
         getEncryptionKey: () => async callback => {
-          const existingCredentials = '';
-          if (existingCredentials) {
-            console.log('Credentials successfully loaded for user');
-            callback(model.events.KEY_RECEIVED(existingCredentials.password));
+          if (!isHardwareKeystoreExists) {
+            // EMULATOR_SOFTWARE_KEY_FALLBACK
+            const softwareKey = await MMKV.getItem('softwareEncryptionKey');
+            if (softwareKey) {
+              callback(model.events.KEY_RECEIVED(softwareKey));
+            } else {
+              callback(
+                model.events.ERROR(
+                  new Error('Could not get software keychain credentials.'),
+                ),
+              );
+            }
           } else {
-            sendErrorEvent(
-              getErrorEventData(
-                TelemetryConstants.FlowType.fetchData,
-                '',
-                'Could not get keychain credentials',
-              ),
-            );
-            console.error('Credentials failed to load for user');
-            callback(
-              model.events.ERROR(
-                new Error('Could not get keychain credentials.'),
-              ),
-            );
+            const existingCredentials = '';
+            if (existingCredentials) {
+              console.log('Credentials successfully loaded for user');
+              callback(model.events.KEY_RECEIVED(existingCredentials.password));
+            } else {
+              sendErrorEvent(
+                getErrorEventData(
+                  TelemetryConstants.FlowType.fetchData,
+                  '',
+                  'Could not get keychain credentials',
+                ),
+              );
+              console.error('Credentials failed to load for user');
+              callback(
+                model.events.ERROR(
+                  new Error('Could not get keychain credentials.'),
+                ),
+              );
+            }
           }
         },
         generateEncryptionKey: () => async callback => {
           if (!isHardwareKeystoreExists) {
-            callback(
-              model.events.ERROR(
-                new Error('Could not generate keychain credentials.'),
-              ),
-            );
+            const softwareKey = `emulator_key_${Date.now()}_${Math.random()
+              .toString(36)
+              .substring(2)}`;
+            await MMKV.setItem('softwareEncryptionKey', softwareKey);
+            callback(model.events.KEY_RECEIVED(softwareKey));
           } else {
             const isBiometricsEnabled =
               await RNSecureKeystoreModule.hasBiometricsEnabled();

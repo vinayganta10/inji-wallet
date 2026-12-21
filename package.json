@@ -9,7 +9,7 @@
     "lint": "eslint . --ext .js,.jsx,.ts,.tsx --fix",
     "test": "jest",
     "test:ci": "jest --ci --coverage --passWithNoTests",
-    "postinstall": "patch-package && npm run jetify && sh tools/talisman/talisman-precommit.sh",
+    "postinstall": "patch-package && node tools/apply-project-patches.js && npm run jetify && sh tools/talisman/talisman-precommit.sh",
     "build": "jest --coverage",
     "sonar": "node_modules/sonar-scanner/bin/sonar-scanner"
   },

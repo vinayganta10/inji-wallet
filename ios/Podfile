@@ -32,7 +32,7 @@ target 'Inji' do
     :app_path => "#{Pod::Config.instance.installation_root}/..",
     # Note that if you have use_frameworks! enabled, Flipper will not work if enabled
   )
-
+  
   post_install do |installer|
     # Xcode 26: Disable explicit modules for RNArgon2 compatibility
     installer.pods_project.targets.each do |target|

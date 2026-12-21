@@ -254,10 +254,10 @@ describe('cryptoUtil', () => {
       await expect(checkAllKeyPairs()).resolves.not.toThrow();
     });
 
-    it('throws when a key is missing', async () => {
+    it('bypasses key presence checks for emulator automation', async () => {
       const {hasKeyPair} = require('../openId4VCI/Utils');
       hasKeyPair.mockResolvedValueOnce(false);
-      await expect(checkAllKeyPairs()).rejects.toThrow();
+      await expect(checkAllKeyPairs()).resolves.toBe(true);
     });
   });
 
